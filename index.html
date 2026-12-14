@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Candle agent replay</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    --bg: #f6f5f1; --panel: #ffffff; --ink: #1c1b19; --muted: #66635c; --line: #dedbd2;
+    --good: #1f7a4d; --good-bg: #e3f3ea; --bad: #b3261e; --bad-bg: #fbe6e4; --warn: #8a5a00; --warn-bg: #fbefd2;
+    --accent: #4b3fd6; --track: #e9e6dd; --code: #f1efe8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151412; --panel: #1f1e1b; --ink: #f0eee8; --muted: #a8a49a; --line: #35332e;
+      --good: #6fd3a0; --good-bg: #17382a; --bad: #ff8f86; --bad-bg: #43201d; --warn: #f1c35c; --warn-bg: #3d3114;
+      --accent: #a9a2ff; --track: #2d2b27; --code: #292723;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1240px; margin: 0 auto; padding: 28px 20px 60px; }
+  h1 { font-size: 1.7rem; margin: 0 0 6px; letter-spacing: -0.01em; }
+  h2 { font-size: 1.05rem; margin: 0; }
+  p { margin: 0; }
+  .lead { color: var(--muted); max-width: 72ch; }
+  .problem { margin: 18px 0 22px; padding: 14px 16px; background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--bad); border-radius: 8px; max-width: 86ch; }
+  .controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-bottom: 14px; }
+  label { display: grid; gap: 4px; font-size: 0.85rem; color: var(--muted); }
+  select, button, input[type=range] { font: inherit; color: var(--ink); }
+  select { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); min-width: 280px; }
+  button { padding: 8px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .progress { flex: 1 1 220px; }
+  .progress input { width: 100%; accent-color: var(--accent); }
+  .question { font-size: 1.15rem; font-weight: 600; margin: 6px 0 4px; }
+  .truth { color: var(--muted); margin-bottom: 18px; }
+  .columns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  @media (max-width: 900px) { .columns { grid-template-columns: 1fr; } }
+  .run { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .run .what { color: var(--muted); font-size: 0.9rem; min-height: 2.8em; }
+  .chip { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 0.85rem; font-weight: 600; background: var(--track); color: var(--muted); }
+  .chip.correct { background: var(--good-bg); color: var(--good); }
+  .chip.wrong { background: var(--bad-bg); color: var(--bad); }
+  .chip.unsure, .chip.no_answer { background: var(--warn-bg); color: var(--warn); }
+  .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .numbers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .numbers div { background: var(--code); border-radius: 8px; padding: 8px 10px; }
+  .numbers b { display: block; font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+  .numbers span { font-size: 0.78rem; color: var(--muted); }
+  .bar { height: 12px; background: var(--track); border-radius: 999px; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--warn); transition: width 0.25s ease; }
+  .bar.covered i { background: var(--good); }
+  .barlabel { font-size: 0.85rem; color: var(--muted); margin-top: 4px; }
+  ol.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  ol.steps li { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 0.88rem; overflow-wrap: anywhere; }
+  ol.steps li.latest { border-color: var(--accent); }
+  ol.steps .tool { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.82rem; }
+  ol.steps .out { color: var(--muted); }
+  ol.steps .refused { color: var(--bad); font-weight: 600; }
+  ol.steps .answer { font-weight: 700; }
+  ol.steps .n { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 6px; }
+  .empty { color: var(--muted); font-style: italic; }
+  footer { margin-top: 28px; color: var(--muted); font-size: 0.88rem; max-width: 86ch; }
+  @media (prefers-reduced-motion: reduce) { .bar i { transition: none; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Candle agent replay</h1>
+  <p class="lead">One question, three versions of the same agent, played back step by step from recorded runs.</p>
+  <p class="problem"><strong>The problem:</strong> to answer a question about one Coinbase minute, the agent has to load every raw trade of that minute. When it loads only part of the minute, the tool still returns a tidy number, and the agent reports it with full confidence. Nothing in the answer shows that it is wrong.</p>
+
+  <div class="controls">
+    <label>Recording
+      <select id="recording">
+        <option value="first">First recording</option>
+        <option value="holdout">Unseen recording</option>
+      </select>
+    </label>
+    <label>Question
+      <select id="question"></select>
+    </label>
+    <button id="play" class="primary" type="button">Play</button>
+    <button id="back" type="button" aria-label="Previous step">Back</button>
+    <button id="next" type="button" aria-label="Next step">Next</button>
+    <label class="progress">Step <span id="position"></span>
+      <input id="slider" type="range" min="0" value="0" step="1">
+    </label>
+  </div>
+
+  <p class="question" id="text"></p>
+  <p class="truth" id="truth"></p>
+  <div class="columns" id="columns"></div>
+
+  <footer id="footer"></footer>
+</main>
+<script>
+const VERSIONS = [
+  { key: '1', title: 'Version 1', what: 'The model pages through trades itself. Compute returns a number from whatever is loaded.' },
+  { key: '2', title: 'Version 2', what: 'Same tools. Compute refuses until the whole minute is loaded and says where to continue.' },
+  { key: '3', title: 'Version 3', what: 'Code loads the minute by jumping to the right trade ids. The model only asks and computes.' },
+];
+const VERDICT = { correct: 'Correct', wrong: 'Wrong', unsure: 'Said it was unsure', no_answer: 'Ran out of requests' };
+const METRIC = { trade_count: 'trade count', largest_trade_size: 'largest trade', vwap: 'average price (VWAP)', high: 'high' };
+const number = (value) => Number(value).toLocaleString('en-US');
+const clock = (iso) => iso.slice(11, 19);
+const el = (tag, className, text) => {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+
+function describeCall(call) {
+  const out = call.output;
+  if (call.name === 'get_trades_page') {
+    const where = call.args.after ? `after=${call.args.after}` : 'latest';
+    const got = out.count ? `${number(out.count)} trades, ${clock(out.oldest.time)} to ${clock(out.newest.time)}` : (out.error || 'no trades');
+    return { tool: `get_trades_page(${where})`, out: got };
+  }
+  if (call.name === 'get_official_candle') {
+    return { tool: 'get_official_candle()', out: out.error || `high ${out.high}, low ${out.low}, volume ${out.volume}` };
+  }
+  if (call.name === 'load_minute_trades') {
+    return { tool: 'load_minute_trades()', out: out.error || `${number(out.trades_in_minute)} trades in ${out.pages_fetched} fetches, ${out.covered ? 'minute complete' : 'minute incomplete'}` };
+  }
+  if (call.name === 'compute_from_trades') {
+    const tool = `compute_from_trades(${call.args.metric})`;
+    if (out.error) return { tool, out: out.error === 'evidence incomplete' ? 'Refused: the minute is not fully loaded' : out.error, refused: out.error === 'evidence incomplete' };
+    const partial = !call.buffer.covered;
+    return { tool, out: `returned ${out.value}${partial ? ' from a partly loaded minute' : ''}`, refused: partial };
+  }
+  return { tool: `${call.name}()`, out: out.error || '' };
+}
+
+let data;
+let current;
+let shown = 0;
+let timer = null;
+const $ = (id) => document.getElementById(id);
+const longest = () => Math.max(...Object.values(current.runs).map((run) => run.steps.length));
+
+function renderRun(version) {
+  const run = current.runs[version.key];
+  const card = el('section', 'run');
+  const head = el('div', 'head');
+  head.append(el('h2', '', version.title));
+  card.append(head, el('p', 'what', version.what));
+  if (!run) {
+    card.append(el('p', 'empty', 'No recorded run of this question for this version.'));
+    return card;
+  }
+  const steps = run.steps.slice(0, shown);
+  const finished = shown >= run.steps.length;
+  head.append(el('span', `chip ${finished ? run.outcome : ''}`, finished ? VERDICT[run.outcome] : 'Working'));
+
+  const tokens = steps.reduce((sum, step) => sum + step.tokens, 0);
+  const numbers = el('div', 'numbers');
+  for (const [value, label] of [[number(steps.length), 'model requests'], [number(tokens), 'tokens'], [finished && run.outcome !== 'no_answer' ? String(run.answer) : '...', 'answer']]) {
+    const box = el('div');
+    box.append(el('b', '', value), el('span', '', label));
+    numbers.append(box);
+  }
+  card.append(numbers);
+
+  const lastCall = steps.flatMap((step) => step.calls).filter((call) => call.buffer).at(-1);
+  const loaded = lastCall ? lastCall.buffer.tradesInMinute : 0;
+  const covered = lastCall ? lastCall.buffer.covered : false;
+  const bar = el('div', `bar ${covered ? 'covered' : ''}`);
+  const fill = el('i');
+  fill.style.width = `${Math.min(100, (loaded / current.tradesInMinute) * 100)}%`;
+  bar.append(fill);
+  bar.setAttribute('role', 'img');
+  const label = `${number(loaded)} of ${number(current.tradesInMinute)} trades of the minute loaded${covered ? ', complete' : ''}`;
+  bar.setAttribute('aria-label', label);
+  const meter = el('div');
+  meter.append(bar, el('p', 'barlabel', label));
+  card.append(meter);
+
+  const list = el('ol', 'steps');
+  steps.forEach((step, index) => {
+    const item = el('li', index === steps.length - 1 ? 'latest' : '');
+    item.append(el('span', 'n', `${index + 1}.`));
+    if (step.rejected) item.append(el('span', 'out', 'Tool call rejected as invalid'));
+    for (const call of step.calls) {
+      const { tool, out, refused } = describeCall(call);
+      item.append(el('span', 'tool', tool), document.createTextNode(' '), el('span', refused ? 'refused' : 'out', out), el('br'));
+    }
+    if (step.text) item.append(el('span', 'answer', step.text.split('\n').at(-1)));
+    list.append(item);
+  });
+  card.append(list);
+  return card;
+}
+
+function render() {
+  $('columns').replaceChildren(...VERSIONS.map(renderRun));
+  $('slider').max = longest();
+  $('slider').value = shown;
+  $('position').textContent = `${shown} of ${longest()}`;
+  $('play').textContent = timer ? 'Pause' : shown >= longest() ? 'Replay' : 'Play';
+}
+
+function stop() {
+  clearInterval(timer);
+  timer = null;
+}
+
+function choose(id) {
+  stop();
+  current = data.questions.find((question) => question.id === id);
+  shown = 0;
+  $('text').textContent = current.question;
+  $('truth').textContent = `Checked answer, computed in code from all ${number(current.tradesInMinute)} trades of that minute: ${current.truth}`;
+  render();
+}
+
+function step(change) {
+  shown = Math.max(0, Math.min(longest(), shown + change));
+  if (shown >= longest()) stop();
+  render();
+}
+
+$('play').addEventListener('click', () => {
+  if (timer) {
+    stop();
+  } else {
+    if (shown >= longest()) shown = 0;
+    timer = setInterval(() => step(1), 900);
+  }
+  render();
+});
+$('back').addEventListener('click', () => { stop(); step(-1); });
+$('next').addEventListener('click', () => { stop(); step(1); });
+$('slider').addEventListener('input', (event) => { stop(); shown = Number(event.target.value); render(); });
+$('question').addEventListener('change', (event) => choose(event.target.value));
+
+const params = new URLSearchParams(location.search);
+const recording = params.get('r') === 'holdout' ? 'holdout' : 'first';
+$('recording').value = recording;
+$('recording').addEventListener('change', (event) => { location.search = event.target.value === 'holdout' ? '?r=holdout' : ''; });
+fetch(recording === 'holdout' ? 'data-holdout.json' : 'data.json').then((response) => response.json()).then((loaded) => {
+  data = loaded;
+  for (const question of data.questions) {
+    const verdicts = VERSIONS.filter((version) => question.runs[version.key]).map((version) => `v${version.key} ${question.runs[version.key].outcome.replace('_', ' ')}`).join(', ');
+    $('question').append(new Option(`${question.minutesBack} min back, ${METRIC[question.metric]} (${verdicts})`, question.id));
+  }
+  const start = params.get('q') || (data.questions.find((question) => Object.values(question.runs).some((run) => run.outcome === 'wrong')) || data.questions[0]).id;
+  $('question').value = start;
+  choose($('question').value);
+  $('footer').textContent = `Recorded runs of ${data.model} on ${recording === 'holdout' ? 'a second saved recording, taken after all versions were finished,' : 'a saved recording'} of real Coinbase BTC-USD trades. Every version got the same questions, the same data and the same prompt. The checked answer never comes from a model.`;
+});
+</script>
+</body>
+</html>
